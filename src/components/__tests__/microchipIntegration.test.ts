@@ -1,5 +1,6 @@
+import "react-native-gesture-handler/jestSetup";
 import React from "react";
-import { AccessibilityInfo, Dimensions, Image, Platform, Share, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { AccessibilityInfo, Dimensions, Image, Modal, Platform, Share, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { BuffaloCard } from "../BuffaloCard";
 import { CopyMicrochip } from "../CopyMicrochip";
@@ -116,7 +117,7 @@ describe("mounted card and certificate microchip integration", () => {
     await pressCopy(); expect([style(card), style(frame), style(footer)]).toEqual(geometry);
   });
 
-  it("copies only the detail chip under the name while parent identifiers stay static", async () => {
+  it("copies only the detail chip under the name while unrecognized parent identifiers stay static", async () => {
     const fetch = jest.spyOn(globalThis, "fetch");
     await renderer.act(async () => { tree = renderer.create(React.createElement(CertDetailScreen)); });
     const controls = tree.root.findAllByType(CopyMicrochip); expect(controls).toHaveLength(1);
@@ -165,6 +166,42 @@ describe("mounted card and certificate microchip integration", () => {
     await renderer.act(async () => { action("แชร์รูปใบรับรอง"); });
     expect(shareOrDownloadCertificate).toHaveBeenCalledWith(file);
     expect(share).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens each parent in the app, preserving the chip and the current record in the back stack", async () => {
+    mockBuffalo = { ...buffalo, fatherId: "000040226601100", motherId: " 764040226600083 " };
+    await renderer.act(async () => { tree = renderer.create(React.createElement(CertDetailScreen)); });
+    for (const [parent, chip] of [["แม่พันธุ์", "764040226600083"], ["พ่อพันธุ์", "000040226601100"]]) {
+      const link = tree.root.findByProps({ accessibilityLabel: `ดูประวัติ${parent} ${chip}` });
+      expect(link.props.accessibilityRole).toBe("link");
+      link.props.onPress();
+      expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: "/certs/[microchip]", params: { microchip: chip } });
+    }
+    expect(write).not.toHaveBeenCalled();
+    expect(tree.root.findAllByType(Modal)).toHaveLength(0);
+  });
+
+  it("loads a report only on request, supports retry and back, and never requests the certificate", async () => {
+    const uri = "https://wtnqjxerhmdnqszkhbvs.supabase.co/storage/v1/object/public/slipstorage/dna/363.jpeg";
+    mockBuffalo = { ...buffalo, dna: uri };
+    await renderer.act(async () => { tree = renderer.create(React.createElement(CertDetailScreen)); });
+    const report = () => tree.root.findAllByType(Image).find(node => node.props.source?.uri === uri);
+    const open = () => tree.root.findByProps({ accessibilityLabel: "ดูใบตรวจโครโมโซม" }).props.onPress();
+    expect(report()).toBeUndefined();
+    await renderer.act(async () => { open(); });
+    expect(report()).toBeDefined();
+    await renderer.act(async () => { report()!.props.onError(); });
+    expect(report()).toBeUndefined();
+    await renderer.act(async () => { tree.root.findByProps({ actionLabel: "ลองอีกครั้ง" }).props.onAction(); });
+    expect(report()).toBeDefined();
+    await renderer.act(async () => { tree.root.findByType(Modal).props.onRequestClose(); });
+    expect(report()).toBeUndefined();
+    await renderer.act(async () => { open(); });
+    mockBuffalo = { ...buffalo, microchip: "000040226601199", dna: null };
+    await renderer.act(async () => { tree.update(React.createElement(CertDetailScreen)); });
+    expect(tree.root.findAllByType(Modal)).toHaveLength(0);
+    expect(report()).toBeUndefined();
+    expect(getCertCertificate).not.toHaveBeenCalled();
   });
 
   it("aborts the previous chip's pending certificate on navigation", async () => {
