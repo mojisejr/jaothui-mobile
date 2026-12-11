@@ -15,6 +15,8 @@ import type { PhotoDisplay } from "@/photos/contract";
 import { colors, radius, spacing } from "@/design/tokens";
 import { hasCertificateSummary } from "@/features/certs/certificateAvailability";
 import { shareOrDownloadCertificate } from "@/features/certs/certificateFile";
+import { ChromosomeReport } from "./ChromosomeReport";
+import { chromosomeReportUrl, parentChip } from "./recordLinks";
 import { useCertResource } from "./useCertResource";
 import { publicBuffaloLink, shareBuffaloLink } from "./shareBuffalo";
 import { buffaloSex } from "@/utils/buffaloSex";
@@ -24,7 +26,8 @@ import { formatBuffaloAge, formatThaiBirthdate } from "@/utils/format";
 type DetailRow = {
   label: string;
   value: string;
-  tone?: "default" | "success" | "muted";
+  parent?: string | null;
+  report?: boolean;
 };
 
 export function CertDetailScreen() {
@@ -113,7 +116,9 @@ function LinkActions({ microchip }: { microchip: string }) {
 }
 
 function CertDetailContent({ buffalo, photo }: { buffalo: MobileBuffaloDetail; photo?: PhotoDisplay }) {
-  const rows = getDetailRows(buffalo);
+  const report = chromosomeReportUrl(buffalo.dna);
+  const rows = getDetailRows(buffalo, !!report);
+  const [showReport, setShowReport] = useState(false);
   const rewards = useCertResource(buffalo.microchip, getCertRewards);
   return (
     <View style={styles.content}>
@@ -137,7 +142,16 @@ function CertDetailContent({ buffalo, photo }: { buffalo: MobileBuffaloDetail; p
       <LinkActions microchip={buffalo.microchip} />
       <View style={styles.infoPanel}>
         <Text style={[styles.sectionTitle, styles.panelTitle]}>ข้อมูลประจำตัว</Text>
-        {rows.map((row) => <StatRow key={row.label} row={row} />)}
+        {rows.map(row => <StatRow key={row.label} row={row}>
+          {row.report && report ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="ดูใบตรวจโครโมโซม"
+              style={({ pressed }) => [styles.reportButton, pressed && styles.pressed]}
+              onPress={() => setShowReport(true)}>
+              <Text style={styles.reportLabel}>ดูใบตรวจโครโมโซม</Text>
+              <Chevron />
+            </Pressable>
+          ) : null}
+        </StatRow>)}
       </View>
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>รางวัล</Text>
@@ -148,6 +162,7 @@ function CertDetailContent({ buffalo, photo }: { buffalo: MobileBuffaloDetail; p
             : <LoadingNote text="กำลังโหลดรางวัล…" />}
       </View>
       <CertificatePanel buffalo={buffalo} />
+      {showReport && report && <ChromosomeReport uri={report} name={buffalo.name} onClose={() => setShowReport(false)} />}
     </View>
   );
 }
@@ -188,37 +203,54 @@ function CertificatePanel({ buffalo }: { buffalo: MobileBuffaloDetail }) {
   </View>;
 }
 
-function StatRow({ row }: { row: DetailRow }) {
-  return (
-    <View style={styles.statRow}>
-      <Text style={styles.statLabel}>{row.label}</Text>
-      <Text
-        style={[
-          styles.statValue,
-          row.tone === "success" ? styles.statValueSuccess : null,
-          row.tone === "muted" ? styles.statValueMuted : null,
-        ]}
-      >
-        {row.value}
-      </Text>
-    </View>
-  );
+function Chevron() {
+  return <Svg accessible={false} width={16} height={16} viewBox="0 0 16 16">
+    <Path d="m6 3 5 5-5 5" fill="none" stroke={colors.gold} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+  </Svg>;
 }
 
-function getDetailRows(buffalo: MobileBuffaloDetail): DetailRow[] {
-  const hasDna = hasValue(buffalo.dna);
+function StatRow({ row, children }: { row: DetailRow; children?: React.ReactNode }) {
+  const router = useRouter();
+  const chip = row.parent;
+  const content = <>
+    <Text style={styles.statLabel}>{row.label}</Text>
+    <Text style={[styles.statValue, chip ? styles.linkValue : null, row.report ? styles.statValueSuccess : null]}>
+      {row.value}
+    </Text>
+    {chip && <Chevron />}
+  </>;
+  if (chip) return (
+    <Pressable accessibilityRole="link" accessibilityLabel={`ดูประวัติ${row.label} ${chip}`}
+      onPress={() => router.push({ pathname: "/certs/[microchip]", params: { microchip: chip } })}
+      style={({ pressed }) => [styles.statGroup, styles.statRow, pressed && styles.pressed]}>
+      {content}
+    </Pressable>
+  );
+  return <View style={styles.statGroup}>
+    <View style={styles.statRow}>{content}</View>
+    {children}
+  </View>;
+}
+
+function parentRow(label: string, value: string | null, current: string): DetailRow {
+  const text = value?.trim() ?? "";
+  const missing = !hasValue(text) || /^0+$/.test(text) || text === '""';
+  return { label, value: missing ? "ยังไม่มีข้อมูล" : text, parent: parentChip(text, current) };
+}
+
+function getDetailRows(buffalo: MobileBuffaloDetail, hasDna: boolean): DetailRow[] {
   const color = buffalo.color?.trim().toLowerCase();
 
   return [
     { label: "อายุ", value: buffalo.ageMonths !== null ? formatBuffaloAge(buffalo.ageMonths) : "ยังไม่มีข้อมูล" },
     { label: "วันเกิด", value: displayValue(formatThaiBirthdate(buffalo.birthdate)) },
     { label: "เพศ", value: buffaloSex(buffalo.sex).label },
-    { label: "แม่พันธุ์", value: displayValue(buffalo.motherId) },
-    { label: "พ่อพันธุ์", value: displayValue(buffalo.fatherId) },
+    parentRow("แม่พันธุ์", buffalo.motherId, buffalo.microchip),
+    parentRow("พ่อพันธุ์", buffalo.fatherId, buffalo.microchip),
     {
       label: "แหล่งกำเนิด",
       value: `${formatOrigin(buffalo.origin)}${hasDna ? " · ยืนยันด้วย DNA" : ""}`,
-      tone: hasDna ? "success" : "default",
+      report: hasDna,
     },
     { label: "ส่วนสูง", value: formatHeight(buffalo.height) },
     { label: "สี", value: color === "black" ? "ดำ" : color === "albino" ? "เผือก" : displayValue(buffalo.color) },
@@ -316,10 +348,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: "hidden",
   },
+  statGroup: { borderBottomColor: colors.borderSoft, borderBottomWidth: 1 },
+  linkValue: { color: colors.gold },
+  pressed: { backgroundColor: colors.surfaceRaised },
+  reportButton: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.xs,
+    borderColor: colors.borderStrong, borderWidth: 1, borderRadius: radius.pill,
+    minHeight: spacing.touchTarget, paddingHorizontal: spacing.md, paddingVertical: spacing.xs,
+    marginHorizontal: spacing.md, marginBottom: spacing.md,
+  },
+  reportLabel: { color: colors.gold, fontSize: 14, fontWeight: "800", flexShrink: 1 },
   statRow: {
     alignItems: "center",
-    borderBottomColor: colors.borderSoft,
-    borderBottomWidth: 1,
     flexDirection: "row",
     gap: spacing.md,
     justifyContent: "space-between",
