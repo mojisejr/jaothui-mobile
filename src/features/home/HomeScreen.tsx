@@ -14,6 +14,7 @@ import { bottomNav, colors, radius, shadow, spacing, typography } from "@/design
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAsyncResource } from "@/hooks/useAsyncResource";
 import { HomeEventZone } from "../events/HomeEventZone";
+import { HomeAnnouncements } from "./HomeAnnouncements";
 import { NewsEventRail } from "./NewsEventRail";
 import { createStatPresentation, statsIntersectViewport, type GlyphMetrics } from "./countUp";
 import { useStatEnvironment } from "./useStatEnvironment";
@@ -93,6 +94,8 @@ export function HomeScreen() {
           </View>
         </View>
       </ImageBackground>
+
+      <HomeAnnouncements />
 
       <HomeEventZone visible={eventVisible} onLayout={event => {
         eventLayout.current = { y: event.nativeEvent.layout.y, height: event.nativeEvent.layout.height };
