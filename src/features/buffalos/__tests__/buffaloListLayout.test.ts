@@ -13,7 +13,7 @@ jest.mock("expo-clipboard", () => ({ setStringAsync: jest.fn(async () => true) }
 jest.mock("@react-navigation/native", () => ({ useIsFocused: () => mockFocused }));
 let mockFocused = true;
 jest.mock("expo-router", () => ({ useRouter: () => mockRouter }));
-jest.mock("@/api/jaothui", () => ({ getBuffalos: jest.fn() }));
+jest.mock("@/api/jaothui", () => ({ buildBuffaloQueryString: jest.requireActual("@/api/jaothui").buildBuffaloQueryString, getBuffalos: jest.fn() }));
 jest.mock("@/photos/usePhotoFreshness", () => ({ usePhotoFreshness: jest.fn(() => mockPhotos) }));
 jest.mock("@/components/AppShell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -54,7 +54,7 @@ describe("real virtualized list parent and natural card extent", () => {
   });
   async function mount(width: number, fontScale = 1) {
     Dimensions.set({ window: { width, height: 844, scale: 1, fontScale } });
-    await renderer.act(() => { tree = renderer.create(React.createElement(BuffaloListScreen)); });
+    await renderer.act(async () => { tree = renderer.create(React.createElement(BuffaloListScreen)); });
     await renderer.act(async () => { jest.advanceTimersByTime(0); await Promise.resolve(); });
   }
   const list = () => tree!.root.findByType(FlatList);
@@ -117,7 +117,7 @@ describe("real virtualized list parent and natural card extent", () => {
     await renderer.act(() => Dimensions.set({ window: { width: 390, height: 700, scale: 1, fontScale: 1 } }));
     expect(getBuffalos).toHaveBeenCalledTimes(before);
     await renderer.act(() => tree!.root.findByType(TextInput).props.onChangeText("ค้นหา"));
-    await renderer.act(() => { jest.advanceTimersByTime(400); });
+    await renderer.act(async () => { jest.advanceTimersByTime(400); });
     await renderer.act(async () => { jest.advanceTimersByTime(0); await Promise.resolve(); });
     expect(getBuffalos).toHaveBeenLastCalledWith(expect.objectContaining({ search: "ค้นหา", page: 1 }), expect.anything());
     await renderer.act(() => cards()[0].findByProps({ testID: "card-image-navigation" }).props.onPress());
@@ -137,7 +137,7 @@ describe("real virtualized list parent and natural card extent", () => {
     (getBuffalos as jest.Mock).mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve; }));
     const type = async (value: string) => {
       await renderer.act(() => tree!.root.findByType(TextInput).props.onChangeText(value));
-      await renderer.act(() => jest.advanceTimersByTime(400));
+      await renderer.act(async () => { jest.advanceTimersByTime(400); });
     };
     await type("first");
     const firstSignal: AbortSignal = (getBuffalos as jest.Mock).mock.lastCall[1];
@@ -163,7 +163,7 @@ describe("real virtualized list parent and natural card extent", () => {
     expect(getBuffalos).toHaveBeenCalledTimes(firstCount);
     (getBuffalos as jest.Mock).mockImplementationOnce(() => new Promise(() => {}));
     await renderer.act(() => tree!.root.findByType(TextInput).props.onChangeText("pending"));
-    await renderer.act(() => jest.advanceTimersByTime(400));
+    await renderer.act(async () => { jest.advanceTimersByTime(400); });
     const signal = (getBuffalos as jest.Mock).mock.lastCall[1] as AbortSignal;
     await focus(false);
     expect(signal.aborted).toBe(true);
@@ -172,11 +172,85 @@ describe("real virtualized list parent and natural card extent", () => {
     expect(list().props.data).toEqual(items);
   });
 
+  it("keeps a quick page change and reuses a recently visited page only until expiry", async () => {
+    await mount(390);
+    const go = async (label: string) => {
+      await renderer.act(async () => tree!.root.findByProps({ accessibilityLabel: label }).props.onPress());
+    };
+    const pageTwo = items.slice(1);
+    (getBuffalos as jest.Mock).mockResolvedValueOnce({ items: pageTwo, pagination: { page: 2, totalPages: 2, totalCount: 38 } });
+    await go("ถัดไป");
+    await renderer.act(() => jest.advanceTimersByTime(500));
+    expect(list().props.data).toBe(pageTwo);
+    await go("ก่อนหน้า");
+    expect(list().props.data).toBe(items);
+    await go("ถัดไป");
+    expect(list().props.data).toBe(pageTwo);
+    expect(getBuffalos).toHaveBeenCalledTimes(2);
+    await renderer.act(() => jest.advanceTimersByTime(30_000));
+    await go("ก่อนหน้า");
+    expect(getBuffalos).toHaveBeenCalledTimes(3);
+    expect(list().props.data).toBe(items);
+  });
+
+  it("submits a complete pasted chip immediately and keeps different searches separate", async () => {
+    await mount(390);
+    const change = async (value: string) => {
+      await renderer.act(async () => tree!.root.findByType(TextInput).props.onChangeText(value));
+    };
+    (getBuffalos as jest.Mock).mockResolvedValueOnce({ items: [], pagination: { page: 1, totalPages: 0, totalCount: 0 } });
+    await change("123456789012345");
+    expect(getBuffalos).toHaveBeenCalledTimes(2);
+    expect(list().props.data).toEqual([]);
+    await change("123456789012346");
+    expect(getBuffalos).toHaveBeenCalledTimes(3);
+    expect(list().props.data).toBe(items);
+    await change("");
+    expect(list().props.data).toBe(items);
+    await renderer.act(() => jest.advanceTimersByTime(500));
+    expect(getBuffalos).toHaveBeenCalledTimes(3);
+  });
+
+  it("evicts the oldest search, skips empty results and drops pages after a photo refresh", async () => {
+    await mount(390);
+    const change = async (value: string) => {
+      await renderer.act(async () => tree!.root.findByType(TextInput).props.onChangeText(value));
+    };
+    const a = "123456789012341", b = "123456789012342", c = "123456789012343";
+    await change(a);
+    await change(b);
+    await change(c);
+    await change("");
+    expect(getBuffalos).toHaveBeenCalledTimes(5);
+    mockPhotos.refreshing = true;
+    try {
+      await renderer.act(async () => tree!.update(React.createElement(BuffaloListScreen)));
+    } finally {
+      mockPhotos.refreshing = false;
+    }
+    await change(c);
+    expect(getBuffalos).toHaveBeenCalledTimes(6);
+    (getBuffalos as jest.Mock).mockResolvedValueOnce({ items: [], pagination: { page: 1, totalPages: 0, totalCount: 0 } });
+    await change(a);
+    await change(c);
+    await change(a);
+    expect(getBuffalos).toHaveBeenCalledTimes(8);
+    expect(list().props.data).toBe(items);
+  });
+
+  it("invalidates previous pages when the total changes in the same filter", async () => {
+    await mount(390);
+    (getBuffalos as jest.Mock).mockResolvedValueOnce({ items: items.slice(1), pagination: { page: 2, totalPages: 2, totalCount: 37 } });
+    await renderer.act(async () => tree!.root.findByProps({ accessibilityLabel: "ถัดไป" }).props.onPress());
+    await renderer.act(async () => tree!.root.findByProps({ accessibilityLabel: "ก่อนหน้า" }).props.onPress());
+    expect(getBuffalos).toHaveBeenCalledTimes(3);
+  });
+
   it("preserves prior cards on timeout, retries the current query, and only shows empty after success", async () => {
     await mount(390);
     (getBuffalos as jest.Mock).mockImplementationOnce(() => new Promise(() => {}));
     await renderer.act(() => tree!.root.findByType(TextInput).props.onChangeText("unknown"));
-    await renderer.act(() => jest.advanceTimersByTime(400));
+    await renderer.act(async () => { jest.advanceTimersByTime(400); });
     await renderer.act(() => jest.advanceTimersByTime(20_000));
     expect(list().props.data).toEqual(items);
     expect(tree!.root.findByProps({ title: "โหลดรายชื่อควายไม่ได้" })).toBeTruthy();

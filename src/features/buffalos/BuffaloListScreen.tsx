@@ -42,18 +42,29 @@ export function BuffaloListScreen() {
   const [filter, setFilter] = useState<FilterState>(DEFAULT_FILTER);
 
   useEffect(() => {
-    const timeout = setTimeout(() => {
-      setSearch(searchInput.trim());
+    const value = searchInput.trim();
+    if (value === search) return;
+    const apply = () => {
+      setSearch(value);
       setPage(1);
-    }, 400);
-
+    };
+    if (!value || /^\d{15}$/.test(value)) {
+      apply();
+      return;
+    }
+    const timeout = setTimeout(apply, 400);
     return () => clearTimeout(timeout);
-  }, [searchInput]);
+  }, [searchInput, search]);
 
   const query = useMemo(() => ({ page, search, ...filter }), [filter, page, search]);
   const state = useBuffaloList(query, searchInput.trim() !== search);
   const listData = state.data?.items ?? EMPTY_BUFFALOS;
   const photos = usePhotoFreshness(listData);
+  const { invalidatePages } = state;
+  useEffect(() => {
+    // A refreshed identity photo must not be replaced by an older page snapshot.
+    if (photos.refreshing || photos.status === "success") invalidatePages();
+  }, [photos.refreshing, photos.status, invalidatePages]);
 
   const patchFilter = useCallback((patch: Partial<FilterState>) => {
     setFilter((current) => ({ ...current, ...patch }));
