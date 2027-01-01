@@ -107,6 +107,7 @@ export type MobileNewsEventCard = {
   eventEndAt: string | null;
   displayDate: string;
   location: string | null;
+  body?: string | null;
   excerpt: string;
   coverImageUrl: string | null;
   ctaLabel: string;

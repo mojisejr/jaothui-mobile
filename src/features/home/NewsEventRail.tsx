@@ -1,4 +1,6 @@
-import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useState } from "react";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Skeleton } from "@/components/Skeleton";
 import { colors, radius, shadow, spacing, typography } from "@/design/tokens";
 import type { AsyncState } from "@/hooks/useAsyncResource";
@@ -95,51 +97,107 @@ function SectionHeader() {
 }
 
 function NewsEventCard({ item }: { item: MobileNewsEventCard }) {
-  const openCta = () => {
-    if (item.ctaUrl) {
-      void Linking.openURL(item.ctaUrl);
-    }
-  };
+  const [open, setOpen] = useState(false);
+  const [linkFailed, setLinkFailed] = useState(false);
+  const link = newsLink(item.ctaUrl);
+  const body = typeof item.body === "string" ? item.body.trim() : "";
+  const close = () => setOpen(false);
 
   return (
-    <Pressable
-      style={({ pressed }) => [styles.card, pressed ? styles.cardPressed : null]}
-      onPress={openCta}
-      disabled={!item.ctaUrl}
-    >
-      <View style={styles.imageFrame}>
-        {item.coverImageUrl ? (
-          <Image source={{ uri: item.coverImageUrl }} style={styles.coverImage} resizeMode="cover" />
-        ) : (
-          <View style={styles.imageFallback}>
-            <Image source={logoSource} style={styles.fallbackLogo} resizeMode="contain" />
+    <>
+      <Pressable
+        testID={`news-open-${item.id}`}
+        accessibilityRole="button"
+        style={({ pressed }) => [styles.card, pressed ? styles.cardPressed : null]}
+        onPress={() => { setLinkFailed(false); setOpen(true); }}
+      >
+        <View style={styles.imageFrame}>
+          {item.coverImageUrl ? (
+            <Image source={{ uri: item.coverImageUrl }} style={styles.coverImage} resizeMode="cover" />
+          ) : (
+            <View style={styles.imageFallback}>
+              <Image source={logoSource} style={styles.fallbackLogo} resizeMode="contain" />
+            </View>
+          )}
+          <View style={styles.typeBadge}>
+            <Text style={styles.typeText}>{item.typeLabel}</Text>
           </View>
-        )}
-        <View style={styles.typeBadge}>
-          <Text style={styles.typeText}>{item.typeLabel}</Text>
         </View>
-      </View>
 
-      <View style={styles.cardBody}>
-        <Text style={styles.dateText} numberOfLines={1}>
-          {item.displayDate}
-          {item.location ? ` · ${item.location}` : ""}
-        </Text>
-        <Text style={styles.cardTitle} numberOfLines={2}>
-          {item.title}
-        </Text>
-        <Text style={styles.excerpt} numberOfLines={3}>
-          {item.excerpt}
-        </Text>
-        <Text style={item.ctaUrl ? styles.ctaText : styles.ctaMuted} numberOfLines={1}>
-          {item.ctaUrl ? item.ctaLabel : "รายละเอียดเร็วๆ นี้"}
-        </Text>
-      </View>
-    </Pressable>
+        <View style={styles.cardBody}>
+          <Text style={styles.dateText} numberOfLines={1}>
+            {item.displayDate}
+            {item.location ? ` · ${item.location}` : ""}
+          </Text>
+          <Text style={styles.cardTitle} numberOfLines={2}>
+            {item.title}
+          </Text>
+          <Text style={styles.excerpt} numberOfLines={3}>
+            {item.excerpt}
+          </Text>
+          <Text style={styles.ctaText} numberOfLines={1}>
+            {body ? "อ่านฉบับเต็ม" : "ดูรายละเอียด"}
+          </Text>
+        </View>
+      </Pressable>
+      {open && (
+        <Modal visible animationType="slide" onRequestClose={close}>
+          <SafeAreaView style={styles.reader}>
+            <View style={styles.bar}>
+              <Text style={styles.dateText}>{item.typeLabel}</Text>
+              <Pressable testID="news-close" accessibilityRole="button" onPress={close} style={styles.retryButton}>
+                <Text style={styles.retryText}>ปิด</Text>
+              </Pressable>
+            </View>
+            <ScrollView contentContainerStyle={styles.article}>
+              {item.coverImageUrl ? (
+                <Image source={{ uri: item.coverImageUrl }} style={styles.articleImage} resizeMode="contain" />
+              ) : null}
+              <Text accessibilityRole="header" style={styles.sectionTitle}>{item.title}</Text>
+              <Text style={styles.dateText}>{item.displayDate}{item.location ? ` · ${item.location}` : ""}</Text>
+              <Text selectable style={styles.body}>{body || item.excerpt}</Text>
+              {link ? (
+                <Pressable
+                  testID="news-link"
+                  accessibilityRole="link"
+                  onPress={async () => {
+                    setLinkFailed(false);
+                    try { await Linking.openURL(link); } catch { setLinkFailed(true); }
+                  }}
+                  style={styles.retryButton}
+                >
+                  <Text style={styles.retryText}>{item.ctaLabel || "เปิดเว็บไซต์"}</Text>
+                </Pressable>
+              ) : null}
+              {linkFailed ? <Text accessibilityRole="alert" style={styles.excerpt}>เปิดลิงก์ไม่ได้ ลองอีกครั้งได้ค่ะ</Text> : null}
+            </ScrollView>
+          </SafeAreaView>
+        </Modal>
+      )}
+    </>
   );
 }
 
+function newsLink(value: string | null) {
+  if (!value || value.includes("\\") || /\s/.test(value)) return null;
+  if (!/^(https?:\/\/|\/(?!\/))/i.test(value)) return null;
+  try {
+    const url = new URL(value, "https://www.jaothui.com");
+    if (url.username || url.password) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
 const styles = StyleSheet.create({
+  reader: { flex: 1, backgroundColor: colors.background },
+  bar: {
+    padding: spacing.md, flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+  },
+  article: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xxl },
+  body: { ...typography.body, color: colors.foreground, fontSize: 17, lineHeight: 29 },
+  articleImage: { width: "100%", aspectRatio: 16 / 9, borderRadius: radius.md },
   section: {
     marginTop: spacing.xxl,
   },
@@ -228,14 +286,6 @@ const styles = StyleSheet.create({
     color: colors.gold,
     fontSize: 13,
     fontWeight: "900",
-    marginTop: spacing.xs,
-    minHeight: spacing.touchTarget,
-    textAlignVertical: "center",
-  },
-  ctaMuted: {
-    color: colors.muted,
-    fontSize: 13,
-    fontWeight: "800",
     marginTop: spacing.xs,
     minHeight: spacing.touchTarget,
     textAlignVertical: "center",
